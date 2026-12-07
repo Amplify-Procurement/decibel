@@ -894,7 +894,8 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
    Edit the workbook, not this block.
    ===================================================================== */
 const CONFIG = /*CONFIG_START*/{
- "version": "1.0",
+ "version": "1.0.1",
+ "benchmarkVersion": "2026-12 v1",
  "settings": {
   "perfWeight": 0.3,
   "perfPeerScore": 3.0,
@@ -902,10 +903,12 @@ const CONFIG = /*CONFIG_START*/{
   "defaultCoverage": 45.0,
   "priorityCount": 3,
   "peerTolerance": 0.2,
-  "benchmarksIllustrative": true
+  "benchmarksIllustrative": true,
+  "blockPersonalEmail": false
  },
  "links": {
-  "submitUrl": "",
+  "submitUrl": "https://api.web3forms.com/submit",
+  "submitKey": "",
   "bookingUrl": "",
   "privacyUrl": ""
  },
@@ -1153,6 +1156,7 @@ const CONFIG = /*CONFIG_START*/{
   }
  ],
  "areaOverrides": [],
+ "measureOverrides": [],
  "pains": [
   {
    "area": "Strategy & Governance",
@@ -2408,7 +2412,7 @@ const CONFIG = /*CONFIG_START*/{
   "r.h": "Here's Where You Stand",
   "r.lede": "Everything below is built from the answers you just gave us, benchmarked against peers and leading practice.",
   "r.bench.generic": "Benchmarks shown are cross-industry.",
-  "r.bench.industry": "Operating model benchmarks shown are for {industry}.",
+  "r.bench.industry": "Benchmarks shown are for {industry} where we have industry data, and cross-industry elsewhere.",
   "r.bench.illustrative": "Benchmark figures are illustrative while our dataset is being built.",
   "r.overall": "Overall maturity",
   "r.stages.hint": "Hover over or tap a stage to see what it means.",
@@ -2624,7 +2628,7 @@ const CONFIG = /*CONFIG_START*/{
   },
   {
    "name": "Risk Mitigation",
-   "description": "See supply, supplier and compliance risks early, with contingencies in place before they land.",
+   "description": "See supply, supplier and compliance risks early, with contingencies in place before it’s too late.",
    "icon": "shield"
   },
   {
@@ -2961,11 +2965,17 @@ function areaBench(name) {
   const a = AREA[name];
   return o ? { peer: o.peer, leader: o.leader, industry: true } : { peer: a.peer, leader: a.leader, industry: false };
 }
+/* Section 3 measures: the chosen industry's peer/leader band ranges, else cross-industry (Industry Measure Benchmarks sheet) */
+function measureBench(m) {
+  const o = (C.measureOverrides || []).find(r => r.industry === state.industry && r.measure === m.id);
+  return o ? Object.assign({}, m, { peer: o.peer, leader: o.leader, industryBench: true }) : Object.assign({}, m, { industryBench: false });
+}
 function upliftFor(v) { for (const t of C.uplift) { if (v <= t.upTo) return Math.min(5, v + t.add); } return v; }
 
 function computeResults() {
   /* performance */
-  const perf = C.measures.map(m => {
+  const MS = C.measures.map(measureBench);
+  const perf = MS.map(m => {
     const band = state.bench[m.id];
     const answered = typeof band === 'number';
     return { id: m.id, band: answered ? band : null, answer: answered ? m.bands[band].label : (band === 'dk' ? 'dk' : null),
@@ -3011,7 +3021,7 @@ function computeResults() {
     capacityPct: capPct, fteStrategicNow: capNow, fteStrategicFuture: Math.max(capNow, capTargetFte), capAtTarget: capNow >= capTargetFte,
     coverageNow: m, coverageFuture: covFuture, covAtTarget: m >= covTarget, coverageAssumed: !mgdKnown };
 
-  return { painAvg, perfAvg, perfWeightUsed: w, overallRaw: raw, overall, stageIdx, stage: C.stages[stageIdx].name, dims, perf, priorities, investment };
+  return { painAvg, perfAvg, perfWeightUsed: w, overallRaw: raw, overall, stageIdx, stage: C.stages[stageIdx].name, dims, perf, priorities, investment, measures: MS };
 }
 
 /* ================= RESULTS ================= */
@@ -3051,7 +3061,7 @@ function showResults() {
   state.results = R;
 
   /* benchmark basis line */
-  const ind = R.dims.some(d => d.industryBench);
+  const ind = R.dims.some(d => d.industryBench) || R.measures.some(m => m.industryBench);
   el('benchBasis').innerHTML = (ind ? T('r.bench.industry', { industry: esc(state.industry) }) : T('r.bench.generic')) +
     (SET.benchmarksIllustrative ? ' ' + T('r.bench.illustrative') : '');
 
@@ -3120,7 +3130,7 @@ function showResults() {
   /* performance comparison: peer and leader bands from the Measures sheet */
   /* performance comparison: one line per measure. Grey band = peer range, green band = leaders, dot = the respondent */
   el('cmpLegend').innerHTML = perfLegend();
-  el('cmpRows').innerHTML = perfHTML(C.measures, state.bench, true);
+  el('cmpRows').innerHTML = perfHTML(R.measures, state.bench, true);
 
   /* Director request form */
   el('ctaName').placeholder = T('r.cta.namePh'); el('ctaOrg').placeholder = T('r.cta.orgPh'); el('ctaEmailIn').placeholder = T('r.cta.emailPh');
@@ -3134,24 +3144,46 @@ function bookDirector() { if (C.links.bookingUrl) window.open(C.links.bookingUrl
 /* ================= SUBMISSION ================= */
 function buildPayload(R) {
   return {
-    submissionId: state.id, revision: state.submissions, toolVersion: C.version, startedAt: state.startedAt, submittedAt: new Date().toISOString(),
+    submissionId: state.id, revision: state.submissions, toolVersion: C.version, benchmarkVersion: C.benchmarkVersion || null, startedAt: state.startedAt, submittedAt: new Date().toISOString(),
     lead: state.lead, consent: state.consent, industry: state.industry,
     inputs: { addressableSpendB: state.spend, coveragePct: mgdKnown ? state.mgd : null, coverageUsedPct: effMgd(), coverageDontKnow: !mgdKnown, fte: state.fte },
     pains: C.pains.map((p, i) => ({ n: i + 1, area: p.area, score: state.pains[i], label: C.scale[state.pains[i]] })),
     otherPains: state.otherPains.filter(o => o.text.trim()).map(o => ({ area: o.area || null, text: o.text.trim() })),
-    performance: R.perf.map(p => { const m = MEAS[p.id]; const b = p.band; return { id: p.id, band: b, answer: p.answer, score: p.score == null ? null : round1(p.score * 100) / 100, scored: p.scored,
-      verdict: b == null ? null : (b < m.peer[0] ? 'below' : (b <= m.peer[1] ? 'at' : (b < m.leader[0] ? 'above' : 'lead'))) }; }),
+    performance: R.perf.map((p, i) => { const m = R.measures[i]; const b = p.band; return { id: p.id, band: b, answer: p.answer, score: p.score == null ? null : round1(p.score * 100) / 100, scored: p.scored,
+      verdict: b == null ? null : measureVerdict(m, b), peer: m.peer, leader: m.leader, industryBench: m.industryBench }; }),
     results: { overall: R.overall, overallRaw: R.overallRaw, stage: R.stage, painAvg: R.painAvg, perfAvg: R.perfAvg, perfWeightUsed: R.perfWeightUsed,
-      areas: R.dims.map(d => ({ area: d.name, maturity: d.you, potential: d.potential, peer: d.peer, leader: d.leader })),
+      areas: R.dims.map(d => ({ area: d.name, maturity: d.you, potential: d.potential, peer: d.peer, leader: d.leader, industryBench: d.industryBench })),
       priorities: R.priorities.map(d => d.name), investment: R.investment }
+  };
+}
+/* Web3Forms turns each submission into an email. The full payload travels as base64 between two markers so the
+   Power Automate flow can lift it out of the email intact; the other fields are there for a person reading the email. */
+function toBase64(str) { const b = new TextEncoder().encode(str); let bin = ''; b.forEach(x => { bin += String.fromCharCode(x); }); return btoa(bin); }
+function submissionBody(payload) {
+  if (!C.links.submitKey) return payload;                                   /* any other endpoint gets the raw JSON */
+  const r = payload.results, lead = payload.lead || {};
+  const isLead = payload.type === 'director-request';
+  return {
+    access_key: C.links.submitKey,
+    subject: 'Decibel ' + (isLead ? 'Director request' : 'assessment') + ' · ' + (payload.industry || 'No industry') + ' · ' + r.overall.toFixed(1) + ' ' + r.stage,
+    from_name: 'Decibel',
+    botcheck: '',
+    Type: payload.type,
+    Industry: payload.industry || '',
+    Score: r.overall.toFixed(1) + ' (' + r.stage + ')',
+    Priorities: r.priorities.join(', '),
+    Name: lead.name || '', Organisation: lead.company || lead.org || '', Email: lead.email || '',
+    Submitted: payload.submittedAt,
+    decibel_data: 'DECIBELSTART' + toBase64(JSON.stringify(payload)) + 'DECIBELEND'
   };
 }
 async function submitResults(R, kind) {
   const payload = buildPayload(R); payload.type = kind || 'assessment'; state.submissions += 1;
   state.submission = { payload, status: 'pending' }; window.decibelLastSubmission = payload;
-  if (!C.links.submitUrl) { state.submission.status = 'not-configured'; console.info('[Decibel] submitUrl not set in Settings — nothing sent. Payload:', payload); return; }
+  const url = C.links.submitUrl, needsKey = /web3forms\.com/i.test(url || '');
+  if (!url || (needsKey && !C.links.submitKey)) { state.submission.status = 'not-configured'; console.info('[Decibel] submissions not configured (submitUrl / submitKey in Settings) — nothing sent. Payload:', payload); return; }
   try {
-    const res = await fetch(C.links.submitUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: true });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(submissionBody(payload)), keepalive: true });
     state.submission.status = res.ok ? 'sent' : 'error ' + res.status;
   } catch (e) { state.submission.status = 'error'; console.warn('[Decibel] submission failed', e); }
 }
